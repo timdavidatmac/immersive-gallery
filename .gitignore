@@ -1,0 +1,10 @@
+.DS_Store
+*.log
+
+# Source videos and original spatial HEICs: not used by the site (only
+# make-manifest.py's extracted photos/_converted/*.jpg are referenced), and
+# some exceed GitHub's 100MB per-file push limit. Keep them locally.
+photos/*.mov
+photos/*.MOV
+photos/*.heic
+photos/*.HEIC

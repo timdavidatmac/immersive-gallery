@@ -1,0 +1,1084 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Photo Space</title>
+  <meta property="og:title" content="Photo Space — a floating photo gallery">
+  <meta property="og:description" content="Your photos, hanging in space around you. Step inside on Apple Vision Pro.">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      background: #0b0b12;
+      color: #f5f5f7;
+      line-height: 1.6;
+    }
+    a { color: #6fb8ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .wrap { max-width: 960px; margin: 0 auto; padding: 0 20px 40px; }
+
+    header { text-align: center; padding: 44px 20px 10px; }
+    header h1 { font-size: 34px; margin: 0 0 6px; letter-spacing: -0.02em; }
+    header p { color: #b8b8c2; margin: 0; font-size: 15px; }
+
+    .stage-wrap {
+      background:
+        radial-gradient(1px 1px at 12% 22%, rgba(255,255,255,0.55) 50%, transparent 51%),
+        radial-gradient(1px 1px at 34% 68%, rgba(255,255,255,0.4) 50%, transparent 51%),
+        radial-gradient(1.5px 1.5px at 58% 18%, rgba(255,255,255,0.5) 50%, transparent 51%),
+        radial-gradient(1px 1px at 73% 51%, rgba(255,255,255,0.35) 50%, transparent 51%),
+        radial-gradient(1.5px 1.5px at 88% 79%, rgba(255,255,255,0.45) 50%, transparent 51%),
+        radial-gradient(ellipse at 50% 120%, #1c1c30 0%, #05050a 65%);
+      border: 1px solid #26263a;
+      border-radius: 18px;
+      overflow: hidden;
+      position: relative;
+      margin: 22px 0 14px;
+    }
+    #stage { width: 100%; height: min(62vh, 540px); position: relative; }
+    #stage model, #stage canvas { width: 100%; height: 100%; display: block; }
+
+    #stage-status {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; color: #d6d6de; font-size: 14px; text-align: center; padding: 24px;
+      pointer-events: none;
+    }
+    .progress-track { width: min(320px, 70%); height: 4px; border-radius: 2px; background: rgba(255,255,255,0.14); overflow: hidden; }
+    .progress-fill { height: 100%; width: 0%; border-radius: 2px; background: linear-gradient(90deg, #6fb8ff, #bf5af2); transition: width 0.25s ease; }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .btn {
+      border: 1px solid #3a3a4a; background: #16161f; color: #f5f5f7;
+      font-size: 13.5px; font-weight: 600; font-family: inherit;
+      padding: 9px 16px; border-radius: 18px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .btn[aria-pressed="true"] { border-color: #6fb8ff; color: #6fb8ff; background: #101823; }
+    .btn.primary {
+      margin-left: auto; border: none; background: #6fb8ff; color: #0b0b12;
+      font-weight: 700; padding: 11px 22px; border-radius: 22px; display: none;
+    }
+    .btn.primary.available { display: inline-flex; }
+    .btn.primary:hover { background: #8ec8ff; }
+    a.btn { text-decoration: none; }
+    .btn[hidden] { display: none; }
+
+    .note { font-size: 13px; color: #b8b8c2; margin: 10px 0 0; }
+    .note strong { color: #f5f5f7; }
+
+    footer { text-align: center; font-size: 12px; color: #6e6e78; padding: 30px 20px 10px; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1 id="page-title">Photo Space</h1>
+    <p id="page-subtitle">Your photos, hanging in space around you.</p>
+  </header>
+
+  <main class="wrap">
+    <div class="stage-wrap">
+      <div id="stage"></div>
+      <div id="stage-status" role="status">
+        <span id="status-text">Gathering photos…</span>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn" id="drift-toggle" aria-pressed="false" title="Pause or resume the gallery's motion">✦ Drift</button>
+      <a class="btn" id="ar-link" rel="ar" hidden>
+        <span aria-hidden="true">⬡</span> View in AR
+      </a>
+      <button class="btn primary" id="immerse-btn">⬢ Step Inside</button>
+    </div>
+    <p class="note" id="support-note">Checking what your browser can do…</p>
+  </main>
+
+  <footer id="page-footer">
+    Photo Space — an immersive-web template.
+    <span id="skybox-credit"></span>
+  </footer>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+  import * as THREE from 'three';
+
+  /* ══════════════════════════════════════════════════════════════
+     CONFIG — everything most people will ever want to change.
+     ══════════════════════════════════════════════════════════════ */
+  const CONFIG = {
+    title: 'Photo Space',
+    subtitle: 'Your photos, hanging in space around you.',
+
+    // Where the photo list comes from:
+    //  1. manifest: a JSON file (run make-manifest.py to generate it)
+    //  2. sequential: if the manifest is missing, probe numbered files
+    //     instead — photos/img-1.jpg, photos/img-2.jpg, … (no JSON needed)
+    manifest: 'photos.json',
+    sequential: { prefix: 'photos/img-', ext: '.jpg', start: 1 },
+
+    // 'milky-way' (default) · 'none' (passthrough / plain dark)
+    // · or the path/URL of your own 360° equirectangular (2:1) panorama
+    skybox: 'milky-way',
+
+    cardHeight: 0.5,     // metres — width follows each photo's shape
+    captions: true,      // show captions (from the manifest, or filenames)
+    shuffle: true,       // mix the order (deterministic, not random per load)
+    driftSpeed: 1.0,     // 0 = still · 1 = gentle · 2 = lively
+    viewSeconds: 12      // how long a pulled-forward photo waits before returning
+  };
+
+  const MAX_PHOTOS = 150; // beyond this, Safari's memory becomes the limit
+
+  /* ══════════════════════════════════════════════════════════════
+     Constants & page plumbing
+     ══════════════════════════════════════════════════════════════ */
+  const CEIL = 3.2;   // height the strings hang from
+  const EYE = 1.6;
+
+  const stage = document.getElementById('stage');
+  const statusBox = document.getElementById('stage-status');
+  const statusText = document.getElementById('status-text');
+  const progressFill = document.getElementById('progress-fill');
+  const immerseBtn = document.getElementById('immerse-btn');
+  const driftToggle = document.getElementById('drift-toggle');
+  const supportNote = document.getElementById('support-note');
+
+  document.title = CONFIG.title;
+  document.getElementById('page-title').textContent = CONFIG.title;
+  document.getElementById('page-subtitle').textContent = CONFIG.subtitle;
+  if (CONFIG.skybox === 'milky-way') {
+    document.getElementById('skybox-credit').innerHTML =
+      ' Starfield: Milky Way panorama, ESO/S. Brunier (CC BY 4.0), via the <a href="https://github.com/immersive-web/webxr-samples" target="_blank" rel="noopener">WebXR Samples</a>.';
+  }
+
+  const supportsModel = typeof window.HTMLModelElement !== 'undefined';
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function setStatus(msg, pct) {
+    statusBox.style.display = '';
+    statusText.textContent = msg;
+    if (pct != null) progressFill.style.width = Math.round(pct) + '%';
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     1 · Find the photos
+     ══════════════════════════════════════════════════════════════ */
+  function captionFromFilename(src) {
+    const base = src.split('/').pop().replace(/\.[a-z0-9]+$/i, '');
+    return base.replace(/[-_]+/g, ' ').trim();
+  }
+
+  async function collectPhotos() {
+    // Manifest first
+    try {
+      const res = await fetch(CONFIG.manifest, { cache: 'no-cache' });
+      if (res.ok) {
+        const list = await res.json();
+        return list.map(item => {
+          if (typeof item === 'string') return { src: item, caption: CONFIG.captions ? captionFromFilename(item) : '' };
+          if (item.left && item.right) {
+            return { left: item.left, right: item.right, caption: CONFIG.captions ? (item.caption ?? captionFromFilename(item.left)) : '' };
+          }
+          return { src: item.src, caption: CONFIG.captions ? (item.caption ?? captionFromFilename(item.src)) : '' };
+        });
+      }
+    } catch (e) { /* fall through to sequential */ }
+
+    // Sequential probing: keeps working with zero maintenance —
+    // just upload photos/img-<n>.jpg files and reload
+    if (CONFIG.sequential) {
+      const { prefix, ext, start } = CONFIG.sequential;
+      const found = [];
+      let misses = 0;
+      for (let n = start; n < start + MAX_PHOTOS + 10 && misses < 3; n++) {
+        const src = prefix + n + ext;
+        const ok = await fetch(src, { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+        if (ok) { found.push({ src, caption: CONFIG.captions ? captionFromFilename(src) : '' }); misses = 0; }
+        else misses++;
+      }
+      if (found.length) return found;
+    }
+
+    throw new Error('No photos found. Add a ' + CONFIG.manifest + ' file (see make-manifest.py) or upload numbered photos like ' +
+      (CONFIG.sequential ? CONFIG.sequential.prefix + '1' + CONFIG.sequential.ext : 'photos/img-1.jpg'));
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     2 · Photo textures (keeps each photo's own shape)
+     ══════════════════════════════════════════════════════════════ */
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      if (!url) { reject(new Error('no url')); return; }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const timer = setTimeout(() => { img.src = ''; reject(new Error('timeout')); }, 15000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error('load failed')); };
+      img.src = url;
+    });
+  }
+
+  function makeTexture(canvas) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  function photoCanvas(img, caption, maxDim, forceAspect) {
+    const aspect = forceAspect || Math.min(2.4, Math.max(0.42, img.naturalWidth / img.naturalHeight));
+    const H = aspect >= 1 ? Math.round(maxDim / aspect) : maxDim;
+    const W = Math.round(H * aspect);
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    // cover-fit into the clamped aspect (only crops extreme panoramas)
+    const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+
+    if (caption) {
+      const barH = Math.max(34, Math.round(H * 0.1));
+      const grad = ctx.createLinearGradient(0, H - barH * 2, 0, H);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.7)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, H - barH * 2, W, barH * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 ' + Math.round(barH * 0.5) + 'px -apple-system, Helvetica, sans-serif';
+      ctx.shadowColor = 'rgba(0,0,0,0.6)';
+      ctx.shadowBlur = 4;
+      let text = caption;
+      while (ctx.measureText(text).width > W - 24 && text.length > 4) text = text.slice(0, -2) + '…';
+      ctx.fillText(text, 14, H - barH * 0.42);
+      ctx.shadowBlur = 0;
+    }
+    return { canvas: c, aspect };
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     3 · Build the ring gallery
+     ══════════════════════════════════════════════════════════════ */
+  function jitter(seed) {
+    const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+    return (x - Math.floor(x)) - 0.5;
+  }
+
+  function stringBetween(p1, p2, mat) {
+    const len = p1.distanceTo(p2);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, len, 5), mat);
+    m.position.copy(p1).add(p2).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+    return m;
+  }
+
+  async function buildGallery(photos) {
+    const maxDim = photos.length > 80 ? 512 : 768;
+    let done = 0;
+    setStatus('Hanging photos… 0 / ' + photos.length, 5);
+    await Promise.all(photos.map(async p => {
+      try {
+        if (p.left && p.right) {
+          const [imgL, imgR] = await Promise.all([loadImage(p.left), loadImage(p.right)]);
+          const { canvas: cL, aspect } = photoCanvas(imgL, p.caption, maxDim);
+          const { canvas: cR } = photoCanvas(imgR, p.caption, maxDim, aspect); // same aspect as left eye
+          p.textureL = makeTexture(cL);
+          p.textureR = makeTexture(cR);
+          p.aspect = aspect;
+          p.stereo = true;
+        } else {
+          const img = await loadImage(p.src);
+          const { canvas, aspect } = photoCanvas(img, p.caption, maxDim);
+          p.texture = makeTexture(canvas);
+          p.aspect = aspect;
+        }
+      } catch (e) {
+        p.failed = true; // skip photos that don't load
+      }
+      done++;
+      setStatus('Hanging photos… ' + done + ' / ' + photos.length, 5 + 70 * done / photos.length);
+    }));
+    const usable = photos.filter(p => !p.failed);
+    if (!usable.length) throw new Error('None of the photos could be loaded.');
+
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x30304a, 2.6));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(3, 6, 4);
+    scene.add(dirLight);
+
+    const ringRoot = new THREE.Group();
+    ringRoot.name = 'gallery-rings';
+    scene.add(ringRoot);
+
+    const stringMat = new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.9, metalness: 0 });
+    const cardMeshes = [];
+    const swayItems = [];
+    const stereoRightMeshes = [];
+
+    // Deterministic shuffle, so the layout is stable between visits
+    const ordered = CONFIG.shuffle
+      ? usable.map((p, i) => ({ p, k: jitter(i * 17 + 3) })).sort((a, b) => a.k - b.k).map(o => o.p)
+      : usable;
+
+    const n = ordered.length;
+    const ringCount = n <= 24 ? 2 : n <= 60 ? 3 : 4;
+    const radii = [2.4, 3.3, 4.2, 5.1];
+    const y0s = [1.3, 1.55, 1.45, 1.7];
+    const speeds = [0.012, -0.009, 0.007, -0.005];
+
+    // Weight photos toward the bigger rings (more room out there)
+    const weights = radii.slice(0, ringCount);
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    const slices = [];
+    let cursor = 0;
+    weights.forEach((w, i) => {
+      const count = i === ringCount - 1 ? n - cursor : Math.round(n * w / totalW);
+      slices.push(ordered.slice(cursor, cursor + count));
+      cursor += count;
+    });
+
+    let idx = 0;
+    const rings = slices.filter(s => s.length).map((slice, ri) => {
+      const group = new THREE.Group();
+      group.name = 'ring_' + ri;
+      ringRoot.add(group);
+      const r = radii[ri], y0 = y0s[ri];
+
+      slice.forEach((p, i) => {
+        const phase = jitter(idx * 7 + 6) * Math.PI * 4;
+        const scale = 0.92 + (jitter(idx * 7 + 5) + 0.5) * 0.2;
+        const a = (i / slice.length) * Math.PI * 2 + ri * 0.7 + jitter(idx * 7 + 2) * 0.1;
+        const y = y0 + ((i * 3) % 4) * 0.3 + jitter(idx * 7 + 3) * 0.1;
+        const x = r * Math.sin(a), z = -r * Math.cos(a);
+
+        const h = CONFIG.cardHeight, w = h * p.aspect;
+        const geo = new THREE.PlaneGeometry(w, h);
+        const mesh = new THREE.Mesh(
+          geo,
+          new THREE.MeshStandardMaterial({ map: p.stereo ? p.textureL : p.texture, roughness: 0.85, metalness: 0, side: THREE.DoubleSide })
+        );
+        mesh.position.set(x, y, z);
+        mesh.scale.setScalar(scale);
+        mesh.lookAt(0, y, 0);
+        mesh.rotateZ(jitter(idx * 7 + 4) * 0.05);
+        mesh.userData.photo = p;
+        mesh.userData.h = h * scale; // world height, for pull-forward sizing
+        // Mirrored back face — USDZ renders single-sided, so without this
+        // the miniature's photos vanish whenever they rotate away
+        const back = new THREE.Mesh(mesh.geometry, mesh.material);
+        back.rotation.y = Math.PI;
+        back.position.z = -0.001;
+        mesh.add(back);
+
+        if (p.stereo) {
+          // Right-eye-only overlay: co-located child, visible only to the XR
+          // right-eye camera (layer 2) via setupXR's sessionstart wiring.
+          // Hidden by default so it never shows in the flat/miniature views
+          // and is excluded from the USDZ export (left eye = single-sided).
+          const rightMesh = new THREE.Mesh(
+            geo,
+            new THREE.MeshStandardMaterial({ map: p.textureR, roughness: 0.85, metalness: 0, side: THREE.DoubleSide })
+          );
+          rightMesh.layers.set(2);
+          rightMesh.visible = false;
+          mesh.add(rightMesh);
+          stereoRightMeshes.push(rightMesh);
+        }
+
+        group.add(mesh);
+        cardMeshes.push(mesh);
+        swayItems.push({ obj: mesh, baseY: y, phase });
+
+        const topY = y + (h * scale) / 2;
+        if (CEIL - topY > 0.05) {
+          const s = stringBetween(new THREE.Vector3(x, topY, z), new THREE.Vector3(x, CEIL, z), stringMat);
+          group.add(s);
+          swayItems.push({ obj: s, baseY: s.position.y, phase });
+        }
+        idx++;
+      });
+
+      return { group, speed: speeds[ri] * CONFIG.driftSpeed };
+    });
+
+    // Base disc at the origin: AR Quick Look anchors this to your floor,
+    // so the photos hang at true height instead of sinking
+    const groundAnchor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.2, 0.012, 24),
+      new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.9 })
+    );
+    groundAnchor.position.y = 0.006;
+    ringRoot.add(groundAnchor);
+
+    return { scene, ringRoot, rings, cardMeshes, swayItems, stereoRightMeshes, maxDist: radii[ringCount - 1] + 1, count: n };
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     4 · Motion: ring drift, miniature turntable, sway
+     (Timebase rule: never mix performance.now() with the XR loop's
+     clock — every dt/tween is stamped by the loop that steps it.)
+     ══════════════════════════════════════════════════════════════ */
+  const motion = {
+    drifting: !reduceMotion && CONFIG.driftSpeed > 0,
+    holdDrift: false,
+    xrActive: false,
+    lastT: 0,
+    modelYaw: 0,
+    rings: []
+  };
+
+  function updateMotion(nowMs) {
+    const dt = (nowMs - (motion.lastT || nowMs)) / 1000;
+    motion.lastT = nowMs;
+    if (dt < 0 || dt > 0.5) return; // clock jump — never a giant step
+    if (!motion.drifting || motion.holdDrift) return;
+    for (const r of motion.rings) {
+      r.angle += r.speed * dt;
+      r.group.rotation.y = r.angle;
+    }
+    motion.modelYaw += 2.4 * dt;
+  }
+
+  function swayCards(swayItems, nowMs) {
+    if (reduceMotion) return;
+    const t = nowMs * 0.001;
+    for (const it of swayItems) {
+      if (it.frozen) continue;
+      it.obj.position.y = it.baseY + Math.sin(t * 0.55 + it.phase) * 0.022;
+    }
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     5 · Pull-forward viewer (shared by desktop clicks and XR pinches)
+     ══════════════════════════════════════════════════════════════ */
+  function makePuller(ctx) {
+    const tweens = [];
+    const dummy = new THREE.Object3D();
+    let armed = null; // { mesh, tag, home, sway, t }
+
+    function startTween(obj, to, dur, onDone) {
+      tweens.push({
+        obj, dur, onDone, t0: null, // stamped by the loop that steps it
+        fromPos: obj.position.clone(), toPos: to.pos,
+        fromQ: obj.quaternion.clone(), toQ: to.quat,
+        fromS: obj.scale.clone(), toS: to.scale
+      });
+    }
+
+    function captionTag(text, anchor, head) {
+      const c = document.createElement('canvas');
+      c.width = 640; c.height = 110;
+      const cx = c.getContext('2d');
+      cx.fillStyle = 'rgba(20,20,26,0.92)';
+      cx.beginPath(); cx.roundRect(0, 0, 640, 110, 26); cx.fill();
+      cx.textAlign = 'center';
+      cx.fillStyle = '#f5f5f7';
+      cx.font = '600 44px -apple-system, Helvetica, sans-serif';
+      let t = text;
+      while (cx.measureText(t).width > 590 && t.length > 4) t = t.slice(0, -2) + '…';
+      cx.fillText(t, 320, 68);
+      const tag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.42, 0.42 * 110 / 640),
+        new THREE.MeshBasicMaterial({ map: makeTexture(c), transparent: false, toneMapped: false, side: THREE.DoubleSide })
+      );
+      const toHead = head.clone().sub(anchor).setY(0).normalize();
+      tag.position.copy(anchor).addScaledVector(toHead, 0.1);
+      tag.position.y = anchor.y - 0.34;
+      tag.lookAt(head.x, tag.position.y, head.z);
+      return tag;
+    }
+
+    function pull(mesh, head) {
+      release();
+      motion.holdDrift = true; // the world waits while you look
+
+      const world = mesh.getWorldPosition(new THREE.Vector3());
+      const dir = world.clone().sub(head);
+      dir.y = 0;
+      if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1);
+      dir.normalize();
+      const targetWorld = head.clone().addScaledVector(dir, 1.1);
+      targetWorld.y = Math.min(Math.max(head.y - 0.05, 1.05), 1.9);
+
+      const parent = mesh.parent;
+      parent.updateWorldMatrix(true, false);
+      const targetLocal = parent.worldToLocal(targetWorld.clone());
+      dummy.position.copy(targetWorld);
+      dummy.lookAt(head.x, targetWorld.y, head.z);
+      const qLocal = parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(dummy.quaternion);
+
+      const home = { pos: mesh.position.clone(), quat: mesh.quaternion.clone(), scale: mesh.scale.clone() };
+      const sway = ctx.swayItems.find(it => it.obj === mesh);
+      if (sway) sway.frozen = true;
+
+      const k = Math.min(3, Math.max(1, 0.62 / mesh.userData.h)); // arrive ~0.6 m tall
+      startTween(mesh, { pos: targetLocal, quat: qLocal, scale: home.scale.clone().multiplyScalar(k) }, 340);
+
+      let tag = null;
+      if (mesh.userData.photo.caption) {
+        tag = captionTag(mesh.userData.photo.caption, targetWorld, head);
+        ctx.scene.add(tag);
+      }
+      armed = { mesh, tag, home, sway, t: performance.now() };
+    }
+
+    function release(instant) {
+      if (!armed) return;
+      const { mesh, tag, home, sway } = armed;
+      armed = null;
+      if (tag) ctx.scene.remove(tag);
+      for (let i = tweens.length - 1; i >= 0; i--) if (tweens[i].obj === mesh) tweens.splice(i, 1);
+      if (instant) {
+        mesh.position.copy(home.pos);
+        mesh.quaternion.copy(home.quat);
+        mesh.scale.copy(home.scale);
+        if (sway) sway.frozen = false;
+        if (!armed) motion.holdDrift = false;
+      } else {
+        startTween(mesh, { pos: home.pos, quat: home.quat, scale: home.scale }, 300, () => {
+          if (sway) sway.frozen = false;
+          if (!armed) motion.holdDrift = false;
+        });
+      }
+    }
+
+    function step(nowMs) {
+      if (armed && performance.now() - armed.t > CONFIG.viewSeconds * 1000) release();
+      for (let i = tweens.length - 1; i >= 0; i--) {
+        const tw = tweens[i];
+        if (tw.t0 == null) tw.t0 = nowMs;
+        const k = Math.max(0, Math.min(1, (nowMs - tw.t0) / tw.dur));
+        const e = k * k * (3 - 2 * k);
+        tw.obj.position.lerpVectors(tw.fromPos, tw.toPos, e);
+        tw.obj.quaternion.slerpQuaternions(tw.fromQ, tw.toQ, e);
+        tw.obj.scale.lerpVectors(tw.fromS, tw.toS, e);
+        if (k >= 1) { tweens.splice(i, 1); tw.onDone && tw.onDone(); }
+      }
+    }
+
+    return { pull, release, step, isArmed: m => !!armed && armed.mesh === m };
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     6 · WebXR: walkable session, pinch to pull photos close,
+     drag sideways to spin, exit sign on its hover-pad
+     ══════════════════════════════════════════════════════════════ */
+  async function detectXRMode() {
+    if (!navigator.xr) return null;
+    for (const mode of ['immersive-ar', 'immersive-vr']) {
+      try { if (await navigator.xr.isSessionSupported(mode)) return mode; } catch (e) { /* keep looking */ }
+    }
+    return null;
+  }
+
+  function makeSkybox() {
+    const extras = new THREE.Group();
+    extras.name = 'vr-extras';
+    if (CONFIG.skybox === 'none') return extras;
+
+    const geo = new THREE.SphereGeometry(45, 48, 32);
+    geo.scale(-1, 1, 1);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x0b0b12, toneMapped: false });
+    extras.add(new THREE.Mesh(geo, mat));
+
+    const applySky = tex => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      mat.map = tex;
+      mat.color.set(0xffffff);
+      mat.needsUpdate = true;
+    };
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    if (CONFIG.skybox === 'milky-way') {
+      loader.load('textures/milky-way-4k.png', applySky, undefined, () => {
+        loader.load('https://immersive-web.github.io/webxr-samples/media/textures/milky-way-4k.png',
+          applySky, undefined, () => { /* keep the plain dark sphere */ });
+      });
+    } else {
+      loader.load(CONFIG.skybox, applySky, undefined, () => { /* keep the plain dark sphere */ });
+    }
+    return extras;
+  }
+
+  function setupXR(ctx, puller) {
+    const raycaster = new THREE.Raycaster();
+    const tempMatrix = new THREE.Matrix4();
+    const lastHead = new THREE.Vector3(0, EYE, 0);
+    let session = null;
+    let grab = null;
+    let picked = null;
+    let vrExtras = null;
+    let vrExtrasCached = null;
+    let exitStand = null;
+    let exitPicked = false;
+    let stereoLayersReady = false;
+
+    function getExitStand() {
+      if (exitStand) return exitStand;
+      exitStand = new THREE.Group();
+      exitStand.name = 'exit-stand';
+
+      // Classic backlit exit sign: metal frame, black face, glowing red letters
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 256;
+      const cx = c.getContext('2d');
+      const metal = cx.createLinearGradient(0, 0, 0, 256);
+      metal.addColorStop(0, '#9a9aa2'); metal.addColorStop(0.18, '#d8d8de'); metal.addColorStop(0.5, '#6f6f78');
+      metal.addColorStop(0.82, '#c4c4cc'); metal.addColorStop(1, '#83838c');
+      cx.fillStyle = metal;
+      cx.beginPath(); cx.roundRect(0, 0, 512, 256, 26); cx.fill();
+      cx.fillStyle = '#0a0a0c';
+      cx.beginPath(); cx.roundRect(14, 14, 484, 228, 16); cx.fill();
+      const wash = cx.createRadialGradient(256, 110, 20, 256, 110, 230);
+      wash.addColorStop(0, 'rgba(255,45,40,0.28)'); wash.addColorStop(0.6, 'rgba(255,45,40,0.10)'); wash.addColorStop(1, 'rgba(255,45,40,0)');
+      cx.fillStyle = wash;
+      cx.fillRect(14, 14, 484, 228);
+      cx.textAlign = 'center';
+      cx.shadowColor = 'rgba(255,59,48,0.95)';
+      cx.font = '900 104px Helvetica, Arial, sans-serif';
+      cx.fillStyle = '#ff3b30';
+      for (const blur of [34, 18, 6]) { cx.shadowBlur = blur; cx.fillText('E X I T', 256, 122); }
+      cx.font = '800 44px Helvetica, Arial, sans-serif';
+      for (const blur of [22, 10, 4]) { cx.shadowBlur = blur; cx.fillText('IMMERSIVE', 256, 180); }
+      cx.shadowBlur = 0;
+      cx.fillStyle = '#8e8e93';
+      cx.font = '500 26px -apple-system, Helvetica, sans-serif';
+      cx.fillText('back to the web page', 256, 226);
+
+      const head = new THREE.Group();
+      head.position.y = 1.02;
+      exitStand.add(head);
+
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.36, 0.18),
+        new THREE.MeshBasicMaterial({ map: makeTexture(c), side: THREE.DoubleSide, toneMapped: false })
+      );
+      sign.position.z = 0.017;
+      head.add(sign);
+      exitStand.userData.sign = sign;
+
+      const housing = new THREE.Mesh(
+        new THREE.BoxGeometry(0.365, 0.185, 0.03),
+        new THREE.MeshStandardMaterial({ color: 0x55555c, roughness: 0.45, metalness: 0.8 })
+      );
+      head.add(housing);
+
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.011, 0.011, 0.95, 8),
+        new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.9 })
+      );
+      pole.position.y = 0.475;
+      exitStand.add(pole);
+
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.12, 0.02, 24),
+        new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.9 })
+      );
+      base.position.y = 0.01;
+      exitStand.add(base);
+
+      // Floating hover-pad, glowing rim — home base in open space
+      const pad = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.34, 0.4, 0.05, 36),
+        new THREE.MeshStandardMaterial({ color: 0x1c1c21, metalness: 0.65, roughness: 0.35 })
+      );
+      pad.position.y = -0.025;
+      exitStand.add(pad);
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.37, 0.009, 10, 56),
+        new THREE.MeshBasicMaterial({ color: 0x6fb8ff, toneMapped: false })
+      );
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = -0.012;
+      exitStand.add(rim);
+
+      exitStand.position.set(0.55, 0, -1.15);
+      exitStand.rotation.y = Math.atan2(-0.55, 1.15);
+      return exitStand;
+    }
+
+    function castFrom(controller) {
+      tempMatrix.identity().extractRotation(controller.matrixWorld);
+      raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+      raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+      return raycaster.intersectObjects(ctx.cardMeshes, false);
+    }
+
+    function onSelectStart(event) {
+      const controller = event.target;
+      tempMatrix.identity().extractRotation(controller.matrixWorld);
+      raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+      raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+      if (exitStand && raycaster.intersectObject(exitStand.userData.sign, false).length) {
+        exitPicked = true;
+        exitStand.userData.sign.scale.setScalar(1.12);
+        return;
+      }
+      const hits = castFrom(controller);
+      if (hits.length) {
+        picked = hits[0].object;
+      } else {
+        puller.release(); // pinching empty space sends a pulled photo home
+        if (!grab) {
+          grab = {
+            controller,
+            right: null,
+            startLateral: null,
+            startYaw: ctx.ringRoot.rotation.y
+          };
+        }
+      }
+    }
+
+    function onSelectEnd(event) {
+      if (exitPicked) {
+        exitPicked = false;
+        if (exitStand) exitStand.userData.sign.scale.setScalar(1);
+        if (session) session.end();
+        return;
+      }
+      if (picked) {
+        if (puller.isArmed(picked)) puller.release();
+        else puller.pull(picked, lastHead.clone());
+        picked = null;
+        return;
+      }
+      if (grab && grab.controller === event.target) grab = null;
+    }
+
+    function xrFrame(nowMs) {
+      const cam = ctx.getRenderer().xr.getCamera();
+      const h = new THREE.Vector3();
+      cam.getWorldPosition(h);
+      if (h.lengthSq() > 1e-4) lastHead.copy(h);
+
+      // Route the right-eye-only stereo overlays to cam.cameras[1] alone,
+      // the first frame the per-eye camera array actually exists
+      if (!stereoLayersReady && ctx.stereoRightMeshes.length && cam.cameras && cam.cameras.length >= 2) {
+        cam.cameras[1].layers.enable(2);
+        stereoLayersReady = true;
+      }
+
+      if (grab) {
+        const cur = new THREE.Vector3().setFromMatrixPosition(grab.controller.matrixWorld);
+        if (cur.lengthSq() > 1e-4) {
+          // Natural scrolling: sideways hand movement (in your facing frame)
+          // steers the yaw so the gallery follows your hand
+          if (!grab.right) {
+            const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+            right.y = 0;
+            if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
+            grab.right = right.normalize();
+            grab.startLateral = cur.dot(grab.right);
+          } else {
+            const lateral = cur.dot(grab.right);
+            ctx.ringRoot.rotation.y = grab.startYaw - (lateral - grab.startLateral) * 1.6;
+          }
+        }
+      }
+      puller.step(nowMs);
+      swayCards(ctx.swayItems, nowMs);
+    }
+
+    async function enter(mode) {
+      const renderer = ctx.getRenderer();
+      renderer.xr.enabled = true;
+      renderer.xr.setReferenceSpaceType('local-floor');
+      try {
+        session = await navigator.xr.requestSession(mode, { optionalFeatures: ['local-floor', 'hand-tracking'] });
+      } catch (e) {
+        supportNote.textContent = 'Could not start the immersive session: ' + e;
+        return;
+      }
+
+      if (mode === 'immersive-vr') {
+        ctx.scene.background = new THREE.Color(0x0b0b12);
+        vrExtras = vrExtrasCached || (vrExtrasCached = makeSkybox());
+        ctx.scene.add(vrExtras);
+      } else {
+        ctx.scene.background = null; // passthrough
+      }
+      ctx.scene.add(getExitStand());
+
+      const c0 = renderer.xr.getController(0);
+      const c1 = renderer.xr.getController(1);
+      for (const c of [c0, c1]) {
+        c.addEventListener('selectstart', onSelectStart);
+        c.addEventListener('selectend', onSelectEnd);
+        ctx.scene.add(c);
+      }
+
+      session.addEventListener('end', () => {
+        for (const c of [c0, c1]) {
+          c.removeEventListener('selectstart', onSelectStart);
+          c.removeEventListener('selectend', onSelectEnd);
+          ctx.scene.remove(c);
+        }
+        puller.release(true); // no render loop after this — restore instantly
+        if (vrExtras) { ctx.scene.remove(vrExtras); vrExtras = null; }
+        if (exitStand) ctx.scene.remove(exitStand);
+        for (const m of ctx.stereoRightMeshes) m.visible = false;
+        stereoLayersReady = false;
+        ctx.scene.background = null;
+        ctx.ringRoot.rotation.y = 0;
+        motion.xrActive = false;
+        motion.lastT = 0; // fresh timebase for the page's rAF clock
+        grab = null; picked = null; exitPicked = false; session = null;
+        ctx.onSessionEnd && ctx.onSessionEnd();
+      });
+
+      for (const m of ctx.stereoRightMeshes) m.visible = true;
+      ctx.onXRFrame = xrFrame;
+      motion.xrActive = true;
+      motion.lastT = 0; // fresh timebase for the XR loop's clock
+      await renderer.xr.setSession(session);
+    }
+
+    return { enter };
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     7 · Presentation paths
+     ══════════════════════════════════════════════════════════════ */
+  async function presentInlineModel(scene, maxDist) {
+    setStatus('Exporting your gallery to USDZ…', 82);
+    const { USDZExporter } = await import('three/addons/exporters/USDZExporter.js');
+    const exporter = new USDZExporter();
+    const bytes = exporter.parseAsync
+      ? await exporter.parseAsync(scene, { maxTextureSize: 1024, quickLookCompatible: true })
+      : await exporter.parse(scene);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'model/vnd.usdz+zip' }));
+
+    const model = document.createElement('model');
+    model.setAttribute('aria-label', 'Miniature 3D gallery of your photos');
+    stage.appendChild(model);
+    model.src = url;
+
+    setStatus('Waking up the model…', 92);
+    try { await model.ready; } catch (e) {
+      setStatus('The model could not load (' + e + '). Try reloading.', 0);
+      return null;
+    }
+    statusBox.style.display = 'none';
+
+    const diameter = 2 * maxDist + 1;
+    function applyTransform() {
+      const m = new DOMMatrix();
+      const widthMeters = (model.clientWidth || 800) / 3800;
+      const s = widthMeters / (diameter * 1.08);
+      m.scaleSelf(s, s, s);
+      m.rotateAxisAngleSelf(0, 1, 0, motion.modelYaw);
+      m.translateSelf(0, -EYE, 0);
+      model.entityTransform = m;
+    }
+    applyTransform();
+
+    let lastYaw = motion.modelYaw;
+    (function turntable(nowMs) {
+      requestAnimationFrame(turntable);
+      if (motion.xrActive) return; // the XR loop drives motion then
+      updateMotion(nowMs || performance.now());
+      if (Math.abs(motion.modelYaw - lastYaw) > 0.05) {
+        lastYaw = motion.modelYaw;
+        applyTransform();
+      }
+    })();
+
+    const arLink = document.getElementById('ar-link');
+    arLink.href = url;
+    arLink.hidden = false;
+
+    return model;
+  }
+
+  async function presentWebGL(ctx, puller) {
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    const renderer = ctx.getRenderer();
+    renderer.domElement.style.display = '';
+
+    const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 100);
+    camera.position.set(0, EYE + 0.1, 1.1);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, EYE, -0.9);
+    controls.enableDamping = true;
+    controls.minDistance = 0.1;
+    controls.maxDistance = ctx.maxDist * 4;
+
+    function resize() {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    // Click a photo: pull it close · click it again (or elsewhere): send it home
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downAt = null;
+    renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!downAt) return;
+      const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
+      downAt = null;
+      if (moved > 6) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(ctx.cardMeshes, false);
+      if (!hits.length) { puller.release(); return; }
+      const mesh = hits[0].object;
+      if (puller.isArmed(mesh)) puller.release();
+      else puller.pull(mesh, camera.position.clone());
+    });
+    renderer.domElement.style.cursor = 'pointer';
+
+    function frame(nowMs) {
+      updateMotion(nowMs);
+      puller.step(nowMs);
+      swayCards(ctx.swayItems, nowMs);
+      if (ctx.onXRFrame && renderer.xr.isPresenting) ctx.onXRFrame(nowMs);
+      controls.update();
+      renderer.render(ctx.scene, renderer.xr.isPresenting ? renderer.xr.getCamera() : camera);
+    }
+    renderer.setAnimationLoop(frame);
+
+    statusBox.style.display = 'none';
+    window.__photoSpaceDebug = { ctx, camera, THREE, frame }; // console introspection
+    return { camera, controls };
+  }
+
+  async function warmUp(ctx) {
+    // Push every texture to the GPU and compile shaders before XR starts —
+    // otherwise the rotating rings trickle uploads for minutes of hitching
+    const r = ctx.getRenderer();
+    const cam = new THREE.PerspectiveCamera(60, 1, 0.05, 100);
+    if (r.compileAsync) await r.compileAsync(ctx.scene, cam);
+    else r.compile(ctx.scene, cam);
+    ctx.scene.traverse(o => {
+      if (o.material && o.material.map) r.initTexture(o.material.map);
+    });
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     8 · Boot
+     ══════════════════════════════════════════════════════════════ */
+  (async function main() {
+    if (location.protocol === 'file:') {
+      setStatus('This page needs a web server — opening the file directly (file://) blocks loading the photos. From this folder run:  python3 -m http.server  — then visit http://localhost:8000/', 0);
+      supportNote.textContent = 'Any static host works too: GitHub Pages, Netlify, your own site.';
+      return;
+    }
+
+    try {
+      driftToggle.setAttribute('aria-pressed', String(motion.drifting));
+      driftToggle.addEventListener('click', () => {
+        motion.drifting = !motion.drifting;
+        driftToggle.setAttribute('aria-pressed', String(motion.drifting));
+      });
+
+      let photos = await collectPhotos();
+      if (photos.length > MAX_PHOTOS) {
+        console.warn('Photo Space: showing the first ' + MAX_PHOTOS + ' of ' + photos.length + ' photos.');
+        photos = photos.slice(0, MAX_PHOTOS);
+      }
+
+      const live = await buildGallery(photos);
+      motion.rings = live.rings.map(r => ({ group: r.group, speed: r.speed, angle: 0 }));
+
+      let renderer = null;
+      const ctx = {
+        scene: live.scene,
+        ringRoot: live.ringRoot,
+        cardMeshes: live.cardMeshes,
+        swayItems: live.swayItems,
+        stereoRightMeshes: live.stereoRightMeshes,
+        maxDist: live.maxDist,
+        onXRFrame: null,
+        onSessionEnd: null,
+        getRenderer() {
+          if (!renderer) {
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.domElement.style.display = 'none';
+            stage.appendChild(renderer.domElement);
+          }
+          return renderer;
+        }
+      };
+
+      const puller = makePuller(ctx);
+      const xrMode = await detectXRMode();
+
+      if (supportsModel) {
+        // visionOS: stereoscopic USDZ miniature inline (exported while still)
+        const model = await presentInlineModel(live.scene, live.maxDist);
+        if (xrMode) {
+          const xr = setupXR(ctx, puller);
+          ctx.onSessionEnd = () => { supportNote.innerHTML = xrNote(xrMode, live.count); };
+          const enterAction = () => {
+            ctx.getRenderer().setAnimationLoop((nowMs) => {
+              const r = ctx.getRenderer();
+              if (r.xr.isPresenting) {
+                updateMotion(nowMs);
+                ctx.onXRFrame && ctx.onXRFrame(nowMs);
+                r.render(ctx.scene, r.xr.getCamera());
+              }
+            });
+            xr.enter(xrMode);
+          };
+          immerseBtn.classList.add('available');
+          immerseBtn.addEventListener('click', enterAction);
+          if (model) {
+            model.style.cursor = 'pointer';
+            model.addEventListener('click', enterAction);
+          }
+          supportNote.innerHTML = xrNote(xrMode, live.count) + ' You can also just <strong>tap the miniature</strong> to step inside.';
+          setTimeout(() => warmUp(ctx).catch(() => {}), 1200);
+        } else {
+          supportNote.innerHTML = 'You\'re seeing the stereoscopic miniature. The walk-through needs WebXR (Safari on visionOS).';
+        }
+      } else {
+        await presentWebGL(ctx, puller);
+        warmUp(ctx).catch(() => {});
+        if (xrMode) {
+          const xr = setupXR(ctx, puller);
+          immerseBtn.classList.add('available');
+          immerseBtn.addEventListener('click', () => xr.enter(xrMode));
+          supportNote.innerHTML = xrNote(xrMode, live.count);
+        } else {
+          supportNote.innerHTML = live.count + ' photos — drag to orbit, scroll to fly inside, <strong>click a photo to bring it close</strong>. For the walk-through version, open this page in a WebXR browser (Safari on Apple Vision Pro).';
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      setStatus('Something went wrong: ' + err.message, 0);
+    }
+  })();
+
+  function xrNote(mode, count) {
+    const pass = mode === 'immersive-ar' ? 'in your real room (passthrough)' : 'floating in space';
+    return count + ' photos. <strong>Tap Step Inside</strong> to walk among them ' + pass + '. ' +
+      '<strong>Pinch a photo</strong> to bring it close, pinch again to send it back · ' +
+      '<strong>pinch empty space and drag sideways</strong> to spin the gallery · ' +
+      '<strong>pinch the ✕ Exit Immersive sign</strong> (or press the Digital Crown) to come back.';
+  }
+  </script>
+</body>
+</html>
